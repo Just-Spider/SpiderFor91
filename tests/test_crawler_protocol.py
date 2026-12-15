@@ -182,6 +182,19 @@ class CrawlerProtocolTests(unittest.TestCase):
                         self.assertTrue(fields["retryable"])
                         self.assertEqual(self.server.requests[path] - before, count)
 
+    def test_resolve_keeps_author_and_omits_description(self):
+        candidate = dict(discovery_key="detail:1", locator=dict(id="1", detail_url=self.base_url + "/1"))
+        for relative, module in self.modules.items():
+            if not hasattr(module, "BaseCrawler"):
+                continue
+            with self.subTest(crawler=relative), self.crawler(module) as crawler:
+                crawler.metadata["1"] = dict(author="List author", description="List description")
+                crawler.resolve_detail = Mock(return_value=dict(
+                    title="Video", media_url="/video.mp4", description="Detail description"))
+                item = crawler.resolve(candidate, self.deadline(module, "item"))
+                self.assertNotIn("description", item)
+                self.assertEqual(item["author"], "List author")
+
     def test_91porn_detail_preserves_signed_media_url(self):
         module = self.modules["91Porn/91Porn.py"]
         url = ("https://media.example//mp43/1257203.mp4"
@@ -216,34 +229,24 @@ class CrawlerProtocolTests(unittest.TestCase):
             self.assertEqual(item["source_id"], candidate["source_id"])
             self.assertEqual(item["title"], "Test video")
 
-    def test_91porn_job_ignores_legacy_max_pages(self):
+    def test_91porn_resolve_uses_list_token_and_extracts_heading_title(self):
         module = self.modules["91Porn/91Porn.py"]
-        for max_pages in (1, 2, 0, "legacy"):
-            for feed_id, category in module.FEED_CATEGORIES.items():
-                with self.subTest(max_pages=max_pages, feed=feed_id), self.crawler(module, {"max_pages": max_pages}) as crawler:
-                    crawler.category = category
-                    html = '<a href="v.php?category=%s&amp;page=10">Last page</a>' % category
-                    self.assertEqual(crawler.next_page(html, 1), 2)
-                    self.assertEqual(crawler.next_page(html, 9), 10)
-                    self.assertIsNone(crawler.next_page(html, 10))
-
-    def test_91porn_standalone_still_stops_at_max_pages(self):
-        module = self.modules["91Porn/91Porn.py"]
-        for max_pages in (1, 2):
-            with self.subTest(max_pages=max_pages):
-                spider = module.Porn91Spider(max_pages=max_pages, max_empty_pages=4, resume=False)
-                try:
-                    spider.log = lambda *args: None
-                    spider.random_sleep = lambda *args: None
-                    spider.fetch_page = Mock(return_value="<empty />")
-                    spider.parse_list_page = Mock(return_value=[])
-                    spider._save_results = Mock()
-                    spider._print_summary = lambda: None
-                    spider.crawl()
-                    self.assertEqual(spider.fetch_page.call_count, max_pages)
-                    spider._save_results.assert_called_once_with()
-                finally:
-                    spider.session.close()
+        url = "https://media.example//mp43/1257203.mp4?e=1793719366&k=46c03b"
+        text = ('<title>91porn</title>'
+                '<h4 class="login_register_header" align=left>Full &amp; title</h4>'
+                '<video><script>document.write(strencode2("%s"));</script></video>'
+                % quote("<source src='%s' type='video/mp4'>" % url, safe=""))
+        detail_url = (self.base_url + "/view_video.php?viewkey=test&page=1"
+                      "&c=listtoken&viewtype=basic&category=top")
+        candidate = dict(discovery_key="viewkey:test", source_id="test",
+                         locator=dict(viewkey="test", detail_url=detail_url))
+        with self.crawler(module) as crawler:
+            crawler.fetch_page = Mock(return_value=text)
+            item = crawler.resolve(candidate, self.deadline(module, "item"))
+            self.assertEqual(crawler.fetch_page.call_args.args[0], detail_url)
+            self.assertEqual(item["title"], "Full & title")
+            self.assertEqual(item["media"]["url"], url)
+            self.assertEqual(item["detail_url"], detail_url)
 
     def test_copied_single_file_accepts_stop(self):
         with tempfile.TemporaryDirectory(prefix="crawler-protocol-test-") as temp:

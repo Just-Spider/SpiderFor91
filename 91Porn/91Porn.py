@@ -470,11 +470,21 @@ class Porn91Spider:
 
     def _extract_detail_title(self, html_text: str) -> str:
         soup = BeautifulSoup(html_text, 'lxml')
+        heading = soup.select_one('h4.login_register_header[align="left"]')
+        if heading:
+            title = heading.get_text(" ", strip=True)
+            if title:
+                return html.unescape(title)[:160]
+        meta_title = soup.select_one('meta[property="og:title"]')
+        if meta_title and meta_title.get('content', '').strip():
+            return html.unescape(meta_title.get('content', '').strip())[:160]
         title_el = soup.find('title')
         if not title_el:
             return ""
         title = title_el.get_text(" ", strip=True)
         title = re.sub(r'\s*-\s*91porn.*$', '', title, flags=re.IGNORECASE).strip()
+        if title.lower() in {"91porn", "91 porn", ""}:
+            return ""
         return html.unescape(title)[:160]
 
     def _extract_source_id(self, video_url: str) -> str:
@@ -968,9 +978,12 @@ class Porn91ProtocolCrawler:
                 keys.add(key)
                 if key in previous_keys:
                     continue
+                locator = {"viewkey": viewkey}
+                if row.get("detail_url"):
+                    locator["detail_url"] = row["detail_url"]
                 items.append({
                     "discovery_key": key, "source_id": viewkey,
-                    "locator": {"viewkey": viewkey},
+                    "locator": locator,
                 })
             following = self.next_page(text, page)
             deadline.remaining()
@@ -1003,7 +1016,18 @@ class Porn91ProtocolCrawler:
         key = protocol_identifier(candidate["discovery_key"], "discovery_key")
         viewkey = protocol_identifier(candidate["locator"]["viewkey"], "locator.viewkey")
         source_id = protocol_identifier(candidate.get("source_id", viewkey), "source_id")
-        detail_url = urljoin(self.base_url, "view_video.php") + "?" + urlencode({"viewkey": viewkey})
+        row = self.metadata.get(viewkey, {})
+        detail_url = None
+        for value in (candidate["locator"].get("detail_url"), row.get("detail_url")):
+            if not value:
+                continue
+            try:
+                detail_url = http_url(value)
+                break
+            except ValueError:
+                continue
+        if detail_url is None:
+            detail_url = urljoin(self.base_url, "view_video.php") + "?" + urlencode({"viewkey": viewkey})
         text = self.fetch_page(detail_url, deadline, "item", self.list_url)
         detail = self.spider.parse_detail_page(text, detail_url)
         if not detail.get("video_url"):
@@ -1012,7 +1036,6 @@ class Porn91ProtocolCrawler:
                          visible_text, re.IGNORECASE):
                 raise SourceError("item", "not_found", "该视频不存在或已被删除")
             raise SourceError("item", "parse_failed", "未能从详情页解析视频地址")
-        row = self.metadata.get(viewkey, {})
         list_id, media_id = row.get("source_id"), detail.get("source_id")
         if list_id and media_id and list_id != media_id:
             raise SourceError("item", "parse_failed", "详情页媒体与列表视频不匹配")

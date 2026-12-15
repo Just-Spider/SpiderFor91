@@ -336,10 +336,9 @@ class BaseCrawler:
         thumbnail = data.get("thumbnail_url") or row.get("thumbnail_url")
         if thumbnail:
             result["thumbnail"] = self.media_object(urljoin(detail, thumbnail), data.get("thumbnail_referer", detail))
-        for field, size in (("author", 1024), ("description", 65536)):
-            value = str(data.get(field) or row.get(field) or "").strip()
-            if value:
-                result[field] = utf8_prefix(value, size)
+        author = str(data.get("author") or row.get("author") or "").strip()
+        if author:
+            result["author"] = utf8_prefix(author, 1024)
         duration = data.get("duration_seconds")
         if duration is None:
             duration = row.get("duration_seconds")
